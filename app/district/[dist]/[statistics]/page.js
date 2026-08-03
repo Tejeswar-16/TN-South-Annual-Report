@@ -43,6 +43,104 @@ function emptySlice() {
     };
 }
 
+// Map center form type value → centre table row key
+function centreRowKey(type) {
+    if (type === 'school')         return 'School Balvikas';
+    if (type === 'rural domestic') return 'Rural Domestic Balvikas';
+    if (type === 'urban domestic') return 'Urban Domestic Balvikas';
+    return 'School Balvikas';
+}
+
+// Which group columns does this center cover? (groups that have any students)
+function activeGroups(c) {
+    const active = [];
+    if ((parseInt(c.group1_boys)||0)+(parseInt(c.group1_girls)||0) > 0) active.push('Group I');
+    if ((parseInt(c.group2_boys)||0)+(parseInt(c.group2_girls)||0) > 0) active.push('Group II');
+    if ((parseInt(c.group3_boys)||0)+(parseInt(c.group3_girls)||0) > 0) active.push('Group III');
+    if ((parseInt(c.group4_boys)||0)+(parseInt(c.group4_girls)||0) > 0) active.push('Pre-Sevadal or IV');
+    // A centre with no students still counts as 1 under Group I by default
+    if (active.length === 0) active.push('Group I');
+    return active;
+}
+
+// Add or subtract 1 from each active group column for a centre row in samithisMap
+function adjustCentreCount(samithis, samithi, centerData, delta) {
+    const updated = JSON.parse(JSON.stringify(samithis));
+    if (!updated[samithi]) updated[samithi] = emptySlice();
+    if (!updated[samithi].centre) updated[samithi].centre = JSON.parse(JSON.stringify(DEFAULT_CENTRES));
+    const rowKey = centreRowKey(centerData.type);
+    if (!updated[samithi].centre[rowKey]) updated[samithi].centre[rowKey] = { 'Group I':'0','Group II':'0','Group III':'0','Pre-Sevadal or IV':'0' };
+    activeGroups(centerData).forEach(grp => {
+        const cur = Number(updated[samithi].centre[rowKey][grp] || 0);
+        updated[samithi].centre[rowKey][grp] = Math.max(0, cur + delta).toString();
+    });
+    return updated;
+}
+
+// Add or subtract students from samithisMap when a center is saved/deleted
+function adjustStudentCount(samithis, samithi, centerData, delta) {
+    const updated = JSON.parse(JSON.stringify(samithis));
+    if (!updated[samithi]) updated[samithi] = emptySlice();
+    if (!updated[samithi].students) updated[samithi].students = JSON.parse(JSON.stringify(DEFAULT_STUDENTS));
+    const typeMap = { 'school': 'School Balvikas', 'rural domestic': 'Rural Domestic', 'urban domestic': 'Urban Domestic' };
+    const typeName = typeMap[centerData.type] || 'School Balvikas';
+    const groupData = [
+        { boys: parseInt(centerData.group1_boys)||0, girls: parseInt(centerData.group1_girls)||0, grp: 'Group I' },
+        { boys: parseInt(centerData.group2_boys)||0, girls: parseInt(centerData.group2_girls)||0, grp: 'Group II' },
+        { boys: parseInt(centerData.group3_boys)||0, girls: parseInt(centerData.group3_girls)||0, grp: 'Group III' },
+        { boys: parseInt(centerData.group4_boys)||0, girls: parseInt(centerData.group4_girls)||0, grp: 'Pre-Sevadal or IV' },
+    ];
+    groupData.forEach(({ boys, girls, grp }) => {
+        const boysKey = `Boys - ${typeName}`;
+        const girlsKey = `Girls - ${typeName}`;
+        if (!updated[samithi].students[boysKey]) updated[samithi].students[boysKey] = { 'Group I':'0','Group II':'0','Group III':'0','Pre-Sevadal or IV':'0' };
+        if (!updated[samithi].students[girlsKey]) updated[samithi].students[girlsKey] = { 'Group I':'0','Group II':'0','Group III':'0','Pre-Sevadal or IV':'0' };
+        const curBoys = Number(updated[samithi].students[boysKey][grp] || 0);
+        const curGirls = Number(updated[samithi].students[girlsKey][grp] || 0);
+        updated[samithi].students[boysKey][grp] = Math.max(0, curBoys + delta * boys).toString();
+        updated[samithi].students[girlsKey][grp] = Math.max(0, curGirls + delta * girls).toString();
+    });
+    return updated;
+}
+
+// One-time rebuild: sync centres & students in samithisMap from individualCenters
+function rebuildSamithisFromCenters(samithisMap, individualCenters) {
+    const updated = JSON.parse(JSON.stringify(samithisMap));
+    const samithisInCenters = [...new Set(individualCenters.map(c => c.samithiName).filter(Boolean))];
+    samithisInCenters.forEach(name => {
+        if (!updated[name]) updated[name] = emptySlice();
+        const centersForSamithi = individualCenters.filter(c => c.samithiName === name);
+        // Rebuild centre
+        updated[name].centre = buildCentreTableFromList(centersForSamithi);
+        // Rebuild students
+        const studs = JSON.parse(JSON.stringify(DEFAULT_STUDENTS));
+        const typeMap = { 'school': 'School Balvikas', 'rural domestic': 'Rural Domestic', 'urban domestic': 'Urban Domestic' };
+        centersForSamithi.forEach(c => {
+            const typeName = typeMap[c.type] || 'School Balvikas';
+            [
+                { boys: parseInt(c.group1_boys)||0, girls: parseInt(c.group1_girls)||0, grp: 'Group I' },
+                { boys: parseInt(c.group2_boys)||0, girls: parseInt(c.group2_girls)||0, grp: 'Group II' },
+                { boys: parseInt(c.group3_boys)||0, girls: parseInt(c.group3_girls)||0, grp: 'Group III' },
+                { boys: parseInt(c.group4_boys)||0, girls: parseInt(c.group4_girls)||0, grp: 'Pre-Sevadal or IV' },
+            ].forEach(({ boys, girls, grp }) => {
+                const bk = `Boys - ${typeName}`, gk = `Girls - ${typeName}`;
+                if (!studs[bk]) studs[bk] = { 'Group I':'0','Group II':'0','Group III':'0','Pre-Sevadal or IV':'0' };
+                if (!studs[gk]) studs[gk] = { 'Group I':'0','Group II':'0','Group III':'0','Pre-Sevadal or IV':'0' };
+                studs[bk][grp] = (Number(studs[bk][grp]||0) + boys).toString();
+                studs[gk][grp] = (Number(studs[gk][grp]||0) + girls).toString();
+            });
+        });
+        // Merge: keep gurus and values from existing samithisMap, replace centre & students
+        updated[name].students = studs;
+        // Preserve manually-entered gurus and values
+        if (samithisMap[name]) {
+            if (samithisMap[name].gurus)  updated[name].gurus  = samithisMap[name].gurus;
+            if (samithisMap[name].values) updated[name].values = samithisMap[name].values;
+        }
+    });
+    return updated;
+}
+
 function aggregateTable(samithisMap, tableKey) {
     const result = {};
     Object.values(samithisMap).forEach(slice => {
@@ -56,6 +154,22 @@ function aggregateTable(samithisMap, tableKey) {
         });
     });
     return result;
+}
+
+// Derive centre breakdown table from individualCenters array (reuses centreRowKey and activeGroups above)
+function buildCentreTableFromList(centers) {
+    const table = {
+        "Rural Domestic Balvikas":  { "Group I": "0", "Group II": "0", "Group III": "0", "Pre-Sevadal or IV": "0" },
+        "School Balvikas":          { "Group I": "0", "Group II": "0", "Group III": "0", "Pre-Sevadal or IV": "0" },
+        "Urban Domestic Balvikas":  { "Group I": "0", "Group II": "0", "Group III": "0", "Pre-Sevadal or IV": "0" },
+    };
+    centers.forEach(c => {
+        const row = centreRowKey(c.type);
+        activeGroups(c).forEach(grp => {
+            table[row][grp] = (Number(table[row][grp] || 0) + 1).toString();
+        });
+    });
+    return table;
 }
 
 function SamithiCombo({ value, query, setQuery, onSelect, options, placeholder, label, required }) {
@@ -168,14 +282,10 @@ export default function Statistics() {
                 const docSnap = await getDoc(docRef);
                 if (docSnap.exists()) {
                     const data = docSnap.data();
-                    if (data.samithis) {
-                        setSamithisMap(data.samithis);
-                    } else {
-                        setSamithisMap({});
-                    }
+                    setSamithisMap(data.samithis || {});
+                    setIndividualCenters(Array.isArray(data.individualCenters) ? data.individualCenters : []);
                     const loadedActs = (data.activities || []).map(act => ({ ...act, photoUrls: act.photoUrls || act.images || [] }));
                     setActivities(loadedActs);
-                    setIndividualCenters(Array.isArray(data.individualCenters) ? data.individualCenters : []);
                     if (data.reportPeriod) setReportPeriod(data.reportPeriod);
                 }
             } catch (err) { alert(err.message); }
@@ -201,7 +311,11 @@ export default function Statistics() {
         setStatsValueAdditions(Object.entries(slice.values || DEFAULT_VALUES));
     }
 
-    const allSamithiNames = Array.from(new Set([...samithiNames, ...Object.keys(samithisMap)])).sort((a, b) => a.localeCompare(b));
+    const allSamithiNames = Array.from(new Set([
+        ...samithiNames,
+        ...Object.keys(samithisMap),
+        ...individualCenters.map(c => c.samithiName).filter(Boolean),
+    ])).sort((a, b) => a.localeCompare(b));
     const getTotal = (rows, group) => rows.reduce((s, [, d]) => s + Number(d[group] || 0), 0);
     function handleCentreChange(ct, grp, val) { setStatsCentres(p => p.map(([n, d]) => n === ct ? [n, { ...d, [grp]: val }] : [n, d])); }
     function handleGurus(gender, grp, val)    { setStatsGurus(p => p.map(([n, d]) => n === gender ? [n, { ...d, [grp]: val }] : [n, d])); }
@@ -235,7 +349,8 @@ export default function Statistics() {
         finally { setLoading(false); }
     };
 
-    const districtCentres  = Object.entries(aggregateTable(samithisMap, 'centre'));
+    // Centres: derived from individualCenters (single source of truth)
+    const districtCentres  = Object.entries(buildCentreTableFromList(individualCenters));
     const districtGurus    = Object.entries(aggregateTable(samithisMap, 'gurus'));
     const districtStudents = Object.entries(aggregateTable(samithisMap, 'students'));
 
@@ -302,35 +417,36 @@ export default function Statistics() {
                 createdAt: editingCenterId ? (individualCenters.find(c => c.id === editingCenterId)?.createdAt || new Date().toISOString()) : new Date().toISOString(),
             };
 
-            // ── Auto-increment / Decrement samithi guru statistics counts ──
+            // ── Auto-sync samithisMap: centres + students + gurus ──
             let updatedSamithis = { ...samithisMap };
 
-            // 1. Decrement old guru counts if we are editing an existing center
+            // 1. If editing, undo the old center's contributions
             if (editingCenterId) {
                 const oldCenter = individualCenters.find(c => c.id === editingCenterId);
-                if (oldCenter && oldCenter.guruStatus === 'new' && oldCenter.guruGender && oldCenter.guruGroup) {
-                    const oldSamithi = oldCenter.samithiName;
-                    if (updatedSamithis[oldSamithi]) {
-                        if (!updatedSamithis[oldSamithi].gurus) {
-                            updatedSamithis[oldSamithi].gurus = JSON.parse(JSON.stringify(DEFAULT_GURUS));
+                if (oldCenter) {
+                    updatedSamithis = adjustCentreCount(updatedSamithis, oldCenter.samithiName, oldCenter, -1);
+                    updatedSamithis = adjustStudentCount(updatedSamithis, oldCenter.samithiName, oldCenter, -1);
+                    if (oldCenter.guruStatus === 'new' && oldCenter.guruGender && oldCenter.guruGroup) {
+                        const oldSamithi = oldCenter.samithiName;
+                        if (updatedSamithis[oldSamithi]?.gurus) {
+                            const cur = Number(updatedSamithis[oldSamithi].gurus[oldCenter.guruGender]?.[oldCenter.guruGroup] || 0);
+                            updatedSamithis[oldSamithi].gurus[oldCenter.guruGender][oldCenter.guruGroup] = Math.max(0, cur - 1).toString();
                         }
-                        const currentVal = Number(updatedSamithis[oldSamithi].gurus[oldCenter.guruGender]?.[oldCenter.guruGroup] || 0);
-                        updatedSamithis[oldSamithi].gurus[oldCenter.guruGender][oldCenter.guruGroup] = Math.max(0, currentVal - 1).toString();
                     }
                 }
             }
 
-            // 2. Increment new guru count for the targeted samithi
+            // 2. Add new center's contributions
+            updatedSamithis = adjustCentreCount(updatedSamithis, samithiName.trim(), centerData, +1);
+            updatedSamithis = adjustStudentCount(updatedSamithis, samithiName.trim(), centerData, +1);
+
+            // 3. Increment new guru count
             if (guruStatus === 'new') {
                 const targetSamithi = samithiName.trim();
-                if (!updatedSamithis[targetSamithi]) {
-                    updatedSamithis[targetSamithi] = emptySlice();
-                }
-                if (!updatedSamithis[targetSamithi].gurus) {
-                    updatedSamithis[targetSamithi].gurus = JSON.parse(JSON.stringify(DEFAULT_GURUS));
-                }
-                const currentVal = Number(updatedSamithis[targetSamithi].gurus[newGuruGender]?.[newGuruGroup] || 0);
-                updatedSamithis[targetSamithi].gurus[newGuruGender][newGuruGroup] = (currentVal + 1).toString();
+                if (!updatedSamithis[targetSamithi]) updatedSamithis[targetSamithi] = emptySlice();
+                if (!updatedSamithis[targetSamithi].gurus) updatedSamithis[targetSamithi].gurus = JSON.parse(JSON.stringify(DEFAULT_GURUS));
+                const cur = Number(updatedSamithis[targetSamithi].gurus[newGuruGender]?.[newGuruGroup] || 0);
+                updatedSamithis[targetSamithi].gurus[newGuruGender][newGuruGroup] = (cur + 1).toString();
             }
 
             const newCenters = editingCenterId ? individualCenters.map(c => c.id === editingCenterId ? centerData : c) : [...individualCenters, centerData];
@@ -371,12 +487,16 @@ export default function Statistics() {
             const centerToDelete = individualCenters.find(c => c.id === id);
             let updatedSamithis = { ...samithisMap };
 
-            // Decrement guru statistics if it was a new guru
-            if (centerToDelete && centerToDelete.guruStatus === 'new' && centerToDelete.guruGender && centerToDelete.guruGroup) {
-                const sName = centerToDelete.samithiName;
-                if (updatedSamithis[sName] && updatedSamithis[sName].gurus) {
-                    const currentVal = Number(updatedSamithis[sName].gurus[centerToDelete.guruGender]?.[centerToDelete.guruGroup] || 0);
-                    updatedSamithis[sName].gurus[centerToDelete.guruGender][centerToDelete.guruGroup] = Math.max(0, currentVal - 1).toString();
+            // Decrement centre, students & guru for the deleted center
+            if (centerToDelete) {
+                updatedSamithis = adjustCentreCount(updatedSamithis, centerToDelete.samithiName, centerToDelete, -1);
+                updatedSamithis = adjustStudentCount(updatedSamithis, centerToDelete.samithiName, centerToDelete, -1);
+                if (centerToDelete.guruStatus === 'new' && centerToDelete.guruGender && centerToDelete.guruGroup) {
+                    const sName = centerToDelete.samithiName;
+                    if (updatedSamithis[sName]?.gurus) {
+                        const cur = Number(updatedSamithis[sName].gurus[centerToDelete.guruGender]?.[centerToDelete.guruGroup] || 0);
+                        updatedSamithis[sName].gurus[centerToDelete.guruGender][centerToDelete.guruGroup] = Math.max(0, cur - 1).toString();
+                    }
                 }
             }
 
@@ -428,8 +548,8 @@ export default function Statistics() {
                         </div>
                     </div>
                     <div className="space-y-6 p-4 md:p-8">
-                        {/* District aggregate snapshot */}
-                        {Object.keys(samithisMap).length > 0 && (
+                        {/* District aggregate snapshot — show if any samithis or centers exist */}
+                        {(Object.keys(samithisMap).length > 0 || individualCenters.length > 0) && (
                             <div className="bg-gradient-to-br from-indigo-50 to-blue-50 border border-indigo-100 rounded-2xl p-5 space-y-3">
                                 <h4 className="text-sm font-bold text-indigo-700 uppercase tracking-wider flex items-center gap-2 flex-wrap">
                                     <BarChart3 className="w-4 h-4" /> {result} District — Aggregate Totals
@@ -437,10 +557,10 @@ export default function Statistics() {
                                 </h4>
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                                     {[
-                                        { label:"Total Centres",  Icon:Building2,    value:GROUPS.reduce((s,g)=>s+getTotal(districtCentres,g),0),  color:"blue" },
+                                        { label:"Total Centres",  Icon:Building2,    value: individualCenters.length,                              color:"blue" },
                                         { label:"Total Gurus",    Icon:Users,         value:GROUPS.reduce((s,g)=>s+getTotal(districtGurus,g),0),    color:"teal" },
                                         { label:"Total Students", Icon:GraduationCap, value:GROUPS.reduce((s,g)=>s+getTotal(districtStudents,g),0), color:"amber" },
-                                        { label:"Samithis",       Icon:BarChart3,     value:Object.keys(samithisMap).length,                        color:"indigo" },
+                                        { label:"Samithis",       Icon:BarChart3,     value: Array.from(new Set([...Object.keys(samithisMap), ...individualCenters.map(c=>c.samithiName).filter(Boolean)])).length, color:"indigo" },
                                     ].map(({ label, Icon, value, color }) => (
                                         <div key={label} className="bg-white rounded-xl border border-slate-100 p-4 text-center shadow-sm">
                                             <Icon className={`w-5 h-5 mx-auto mb-1 text-${color}-500`} />
@@ -494,21 +614,52 @@ export default function Statistics() {
                             <div className="bg-white p-6 rounded-2xl border border-slate-100 space-y-8">
                                 <div className="flex items-center justify-between flex-wrap gap-3">
                                     <h3 className="text-base font-semibold text-slate-700">Editing: <span className="text-blue-600">{selectedStatSamithi}</span></h3>
-                                    <div className="flex items-center gap-3">
-                                        {saveSuccess && <span className="flex items-center gap-1.5 text-emerald-600 text-sm font-semibold"><CheckCircle className="w-4 h-4" /> Saved!</span>}
-                                        <button onClick={saveStatistics} disabled={loading}
-                                            className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer">
-                                            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                                            Save {selectedStatSamithi}
-                                        </button>
+                                    {saveSuccess && <span className="flex items-center gap-1.5 text-emerald-600 text-sm font-semibold"><CheckCircle className="w-4 h-4" /> Saved!</span>}
+                                </div>
+
+                                {/* Centres Counts — editable, synced from Centers tab */}
+                                <div className="space-y-3">
+                                    <h4 className="text-sm font-bold text-slate-500 uppercase tracking-wider border-l-4 border-blue-500 pl-2">Centres Counts</h4>
+                                    <div className="overflow-x-auto rounded-xl border border-black">
+                                        <table className="w-full text-left border-collapse">
+                                            <thead className="text-xs font-medium text-white uppercase">
+                                                <tr className="bg-gray-900">
+                                                    <th className="py-3 px-4">Centre Type</th>
+                                                    {GROUPS.map(g => <th key={g} className="py-3 px-4 text-center">{g}</th>)}
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-100 text-sm">
+                                                {statsCentres.map(([name, data], idx) => (
+                                                    <tr key={idx}>
+                                                        <td className="py-3 px-4 font-medium text-slate-700">{name}</td>
+                                                        {GROUPS.map(g => (
+                                                            <td key={g} className="py-3 px-4 text-center">
+                                                                <input type="number" value={data[g]}
+                                                                    onChange={e => handleCentreChange(name, g, e.target.value)}
+                                                                    className="w-20 text-center bg-slate-50 border border-slate-100 px-2 py-1 rounded focus:outline-none focus:border-blue-500" />
+                                                            </td>
+                                                        ))}
+                                                    </tr>
+                                                ))}
+                                                <tr className="bg-gray-100 border-t border-gray-900">
+                                                    <td className="py-3 px-4 font-medium text-slate-700">Total</td>
+                                                    {GROUPS.map(g => (
+                                                        <td key={g} className="py-3 px-4 text-center">
+                                                            <input type="number" value={getTotal(statsCentres, g)} disabled
+                                                                className="w-20 bg-slate-50 border border-slate-100 text-center px-2 py-1 rounded" />
+                                                        </td>
+                                                    ))}
+                                                </tr>
+                                            </tbody>
+                                        </table>
                                     </div>
                                 </div>
 
-                                {[
-                                    { label:"Centres Counts", color:"border-blue-500",   rows:statsCentres,  handler:handleCentreChange, colLabel:"Centre Type" },
-                                    { label:"Gurus Count",    color:"border-teal-500",   rows:statsGurus,    handler:handleGurus,        colLabel:"Gender" },
-                                    { label:"Students Count", color:"border-amber-500",  rows:statsStudents, handler:handleStudents,      colLabel:"Category" },
-                                ].map(({ label, color, rows, handler, colLabel }) => (
+                                 {/* Gurus and Students — manually editable */}
+                                 {[
+                                     { label:"Gurus Count",    color:"border-teal-500",   rows:statsGurus,    handler:handleGurus,    colLabel:"Gender" },
+                                     { label:"Students Count", color:"border-amber-500",  rows:statsStudents, handler:handleStudents,  colLabel:"Category" },
+                                 ].map(({ label, color, rows, handler, colLabel }) => (
                                     <div key={label} className="space-y-3">
                                         <h4 className={`text-sm font-bold text-slate-500 uppercase tracking-wider border-l-4 ${color} pl-2`}>{label}</h4>
                                         <div className="overflow-x-auto rounded-xl border border-black">

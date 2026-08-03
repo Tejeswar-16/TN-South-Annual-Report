@@ -32,10 +32,40 @@ function aggregateTable(samithisMap, tableKey) {
     return result;
 }
 
+// ── Helpers: derive centre table from individualCenters ──
+function centreRowKey(type) {
+    if (type === 'school')         return 'School Balvikas';
+    if (type === 'rural domestic') return 'Rural Domestic Balvikas';
+    if (type === 'urban domestic') return 'Urban Domestic Balvikas';
+    return 'School Balvikas';
+}
+const CENTRE_GROUPS = ["Group I", "Group II", "Group III", "Pre-Sevadal or IV"];
+function buildCentreTableFromList(centers) {
+    const table = {
+        "Rural Domestic Balvikas":  { "Group I": "0", "Group II": "0", "Group III": "0", "Pre-Sevadal or IV": "0" },
+        "School Balvikas":          { "Group I": "0", "Group II": "0", "Group III": "0", "Pre-Sevadal or IV": "0" },
+        "Urban Domestic Balvikas":  { "Group I": "0", "Group II": "0", "Group III": "0", "Pre-Sevadal or IV": "0" },
+    };
+    centers.forEach(c => {
+        const row = centreRowKey(c.type);
+        const active = [];
+        if ((parseInt(c.group1_boys)||0)+(parseInt(c.group1_girls)||0) > 0) active.push('Group I');
+        if ((parseInt(c.group2_boys)||0)+(parseInt(c.group2_girls)||0) > 0) active.push('Group II');
+        if ((parseInt(c.group3_boys)||0)+(parseInt(c.group3_girls)||0) > 0) active.push('Group III');
+        if ((parseInt(c.group4_boys)||0)+(parseInt(c.group4_girls)||0) > 0) active.push('Pre-Sevadal or IV');
+        if (active.length === 0) active.push('Group I');
+        active.forEach(grp => {
+            table[row][grp] = (Number(table[row][grp] || 0) + 1).toString();
+        });
+    });
+    return table;
+}
+
 export default function Dist() {
 
-    const [samithisMap, setSamithisMap]   = useState({});   // raw from Firestore
-    const [activities, setActivities]     = useState([]);
+    const [samithisMap, setSamithisMap]       = useState({});   // raw from Firestore
+    const [activities, setActivities]         = useState([]);
+    const [individualCenters, setIndividualCenters] = useState([]);
     const [loading, setLoading]           = useState(false);
 
     // Samithi filter — "all" means district aggregate
@@ -69,6 +99,8 @@ export default function Dist() {
                         setSamithisMap({});
                     }
 
+                    setIndividualCenters(Array.isArray(data.individualCenters) ? data.individualCenters : []);
+
                     const loadedActs = (data.activities || []).map(act => ({
                         ...act,
                         photoUrls: act.photoUrls || act.images || [],
@@ -87,11 +119,18 @@ export default function Dist() {
 
 
     // ── Compute displayed tables based on samithi filter ──
-    const samithiKeys = Object.keys(samithisMap);
+    // Samithi keys: union of samithisMap keys and samithis seen in individualCenters
+    const samithiKeys = Array.from(new Set([
+        ...Object.keys(samithisMap),
+        ...individualCenters.map(c => c.samithiName).filter(Boolean),
+    ])).sort();
 
-    const displayedCentres  = selectedSamithi === "all"
-        ? Object.entries(aggregateTable(samithisMap, 'centre'))
-        : Object.entries((samithisMap[selectedSamithi] || {}).centre || {});
+    // Centre counts come from individualCenters (single source of truth)
+    const filteredCenters = selectedSamithi === "all"
+        ? individualCenters
+        : individualCenters.filter(c => c.samithiName === selectedSamithi);
+    const centreTableFromList = buildCentreTableFromList(filteredCenters);
+    const displayedCentres = Object.entries(centreTableFromList);
 
     const displayedGurus = selectedSamithi === "all"
         ? Object.entries(aggregateTable(samithisMap, 'gurus'))
@@ -109,7 +148,8 @@ export default function Dist() {
     const GROUPS = ["Group I","Group II","Group III","Pre-Sevadal or IV"];
     const sumTable = (rows) => rows.reduce((s, [, d]) => s + GROUPS.reduce((gs, g) => gs + Number(d[g] || 0), 0), 0);
 
-    const totalCentres  = sumTable(displayedCentres);
+    // Total centres = number of registered individual centers (filtered by samithi if needed)
+    const totalCentres  = filteredCenters.length;
     const totalGurus    = sumTable(displayedGurus);
     const totalStudents = sumTable(displayedStudents);
 

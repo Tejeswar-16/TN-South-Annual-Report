@@ -77,6 +77,64 @@ function adjustCentreCount(samithis, samithi, centerData, delta) {
     return updated;
 }
 
+function createEmptyGuru() {
+    return {
+        name: '',
+        status: 'existing',
+        gender: 'Female',
+        groups: ['Group I'],
+    };
+}
+
+function normalizeGuruGroups(guru) {
+    if (Array.isArray(guru?.groups) && guru.groups.length > 0) {
+        return guru.groups.filter(Boolean);
+    }
+    if (guru?.group) {
+        return [guru.group];
+    }
+    return ['Group I'];
+}
+
+function getCenterGurus(center) {
+    if (Array.isArray(center?.gurus) && center.gurus.length > 0) {
+        return center.gurus.map(g => ({
+            name: g?.name || '',
+            status: g?.status === 'new' ? 'new' : 'existing',
+            gender: g?.gender || 'Female',
+            groups: normalizeGuruGroups(g),
+        }));
+    }
+    if (center?.guruStatus || center?.guruName) {
+        return [{
+            name: center.guruName || '',
+            status: center.guruStatus === 'new' ? 'new' : 'existing',
+            gender: center.guruGender || 'Female',
+            groups: normalizeGuruGroups({ groups: center.guruGroups, group: center.guruGroup }),
+        }];
+    }
+    return [];
+}
+
+// Add or subtract new gurus from samithisMap when a center is saved/deleted
+function adjustGuruCount(samithis, samithi, centerData, delta) {
+    const updated = JSON.parse(JSON.stringify(samithis));
+    getCenterGurus(centerData).forEach(guru => {
+        if (guru.status === 'new' && guru.gender && Array.isArray(guru.groups)) {
+            if (!updated[samithi]) updated[samithi] = emptySlice();
+            if (!updated[samithi].gurus) updated[samithi].gurus = JSON.parse(JSON.stringify(DEFAULT_GURUS));
+            if (!updated[samithi].gurus[guru.gender]) {
+                updated[samithi].gurus[guru.gender] = { 'Group I': '0', 'Group II': '0', 'Group III': '0', 'Pre-Sevadal or IV': '0' };
+            }
+            guru.groups.forEach(grp => {
+                const cur = Number(updated[samithi].gurus[guru.gender][grp] || 0);
+                updated[samithi].gurus[guru.gender][grp] = Math.max(0, cur + delta).toString();
+            });
+        }
+    });
+    return updated;
+}
+
 // Add or subtract students from samithisMap when a center is saved/deleted
 function adjustStudentCount(samithis, samithi, centerData, delta) {
     const updated = JSON.parse(JSON.stringify(samithis));
@@ -249,10 +307,8 @@ export default function Statistics() {
     const [uploadProgress, setUploadProgress]   = useState("");
     const [viewingActivityIndex, setViewingActivityIndex] = useState(null);
     
-    // Centers Tab Guru states
-    const [guruStatus, setGuruStatus]           = useState('existing'); // 'existing' | 'new'
-    const [newGuruGender, setNewGuruGender]     = useState('Female');  // 'Female' | 'Male'
-    const [newGuruGroup, setNewGuruGroup]       = useState('Group I'); // 'Group I' | 'Group II' | 'Group III' | 'Pre-Sevadal or IV'
+    // Centers Tab Guru states (supports one or more gurus per centre)
+    const [centerGurus, setCenterGurus]         = useState([createEmptyGuru()]);
 
     const [samithiName, setSamithiName]         = useState('');
     const [samithiQuery, setSamithiQuery]       = useState('');
@@ -389,20 +445,65 @@ export default function Statistics() {
         catch (err) { alert("Error: " + err.message); } finally { setLoading(false); }
     };
 
+    function addGuruRow() {
+        setCenterGurus(prev => [...prev, createEmptyGuru()]);
+    }
+
+    function removeGuruRow(index) {
+        setCenterGurus(prev => prev.length > 1 ? prev.filter((_, i) => i !== index) : prev);
+    }
+
+    function updateGuruRow(index, field, value) {
+        setCenterGurus(prev => prev.map((g, i) => i === index ? { ...g, [field]: value } : g));
+    }
+
+    function toggleGuruGroup(index, grp) {
+        setCenterGurus(prev => prev.map((g, i) => {
+            if (i !== index) return g;
+            const current = Array.isArray(g.groups) ? g.groups : [];
+            const exists = current.includes(grp);
+            return {
+                ...g,
+                groups: exists ? current.filter(item => item !== grp) : [...current, grp],
+            };
+        }));
+    }
+
     function clearCenterForm() {
         setSamithiName(''); setSamithiQuery(''); setCenterName(''); setCenterType('school');
         setG1Boys(''); setG1Girls(''); setG2Boys(''); setG2Girls('');
         setG3Boys(''); setG3Girls(''); setG4Boys(''); setG4Girls('');
         setCenterStartedAt(new Date().toISOString().split('T')[0]); setEditingCenterId(null);
-        setGuruStatus('existing'); setNewGuruGender('Female'); setNewGuruGroup('Group I');
+        setCenterGurus([createEmptyGuru()]);
     }
 
     const handleSaveCenter = async (e) => {
         e.preventDefault();
         if (!samithiName.trim()) { alert("Samithi Name is required"); return; }
         if (!centerStartedAt) { alert("Date started is required"); return; }
+        if (centerGurus.some(g => g.status === 'new' && (!Array.isArray(g.groups) || g.groups.length === 0))) {
+            alert("Please select at least one group for each New Guru.");
+            return;
+        }
         setLoading(true);
         try {
+            const cleanedGurus = centerGurus
+                .map(g => {
+                    const isNew = g.status === 'new';
+                    const selectedGroups = isNew && Array.isArray(g.groups) ? g.groups.filter(Boolean) : [];
+                    return {
+                        name: g.name.trim(),
+                        status: isNew ? 'new' : 'existing',
+                        gender: isNew ? (g.gender || 'Female') : null,
+                        groups: isNew ? selectedGroups : [],
+                    };
+                })
+                .filter((g, _, arr) => g.name !== '' || g.status === 'new' || arr.length === 1);
+
+            const finalGurus = cleanedGurus.length > 0
+                ? cleanedGurus
+                : [{ name: '', status: 'existing', gender: null, groups: [] }];
+
             const centerData = {
                 id: editingCenterId || Date.now().toString(),
                 samithiName: samithiName.trim(), name: centerName || null, district: result, type: centerType,
@@ -411,9 +512,8 @@ export default function Statistics() {
                 group3_boys: parseInt(g3Boys)||0, group3_girls: parseInt(g3Girls)||0,
                 group4_boys: parseInt(g4Boys)||0, group4_girls: parseInt(g4Girls)||0,
                 startedAt: centerStartedAt,
-                guruStatus,
-                guruGender: guruStatus === 'new' ? newGuruGender : null,
-                guruGroup: guruStatus === 'new' ? newGuruGroup : null,
+                gurus: finalGurus,
+                guruStatus: finalGurus.some(g => g.status === 'new') ? 'new' : 'existing',
                 createdAt: editingCenterId ? (individualCenters.find(c => c.id === editingCenterId)?.createdAt || new Date().toISOString()) : new Date().toISOString(),
             };
 
@@ -426,13 +526,7 @@ export default function Statistics() {
                 if (oldCenter) {
                     updatedSamithis = adjustCentreCount(updatedSamithis, oldCenter.samithiName, oldCenter, -1);
                     updatedSamithis = adjustStudentCount(updatedSamithis, oldCenter.samithiName, oldCenter, -1);
-                    if (oldCenter.guruStatus === 'new' && oldCenter.guruGender && oldCenter.guruGroup) {
-                        const oldSamithi = oldCenter.samithiName;
-                        if (updatedSamithis[oldSamithi]?.gurus) {
-                            const cur = Number(updatedSamithis[oldSamithi].gurus[oldCenter.guruGender]?.[oldCenter.guruGroup] || 0);
-                            updatedSamithis[oldSamithi].gurus[oldCenter.guruGender][oldCenter.guruGroup] = Math.max(0, cur - 1).toString();
-                        }
-                    }
+                    updatedSamithis = adjustGuruCount(updatedSamithis, oldCenter.samithiName, oldCenter, -1);
                 }
             }
 
@@ -440,14 +534,8 @@ export default function Statistics() {
             updatedSamithis = adjustCentreCount(updatedSamithis, samithiName.trim(), centerData, +1);
             updatedSamithis = adjustStudentCount(updatedSamithis, samithiName.trim(), centerData, +1);
 
-            // 3. Increment new guru count
-            if (guruStatus === 'new') {
-                const targetSamithi = samithiName.trim();
-                if (!updatedSamithis[targetSamithi]) updatedSamithis[targetSamithi] = emptySlice();
-                if (!updatedSamithis[targetSamithi].gurus) updatedSamithis[targetSamithi].gurus = JSON.parse(JSON.stringify(DEFAULT_GURUS));
-                const cur = Number(updatedSamithis[targetSamithi].gurus[newGuruGender]?.[newGuruGroup] || 0);
-                updatedSamithis[targetSamithi].gurus[newGuruGender][newGuruGroup] = (cur + 1).toString();
-            }
+            // 3. Increment new guru counts
+            updatedSamithis = adjustGuruCount(updatedSamithis, samithiName.trim(), centerData, +1);
 
             const newCenters = editingCenterId ? individualCenters.map(c => c.id === editingCenterId ? centerData : c) : [...individualCenters, centerData];
             
@@ -474,9 +562,8 @@ export default function Statistics() {
         setG3Boys(c.group3_boys||''); setG3Girls(c.group3_girls||'');
         setG4Boys(c.group4_boys||''); setG4Girls(c.group4_girls||'');
         setCenterStartedAt(c.startedAt ? (c.startedAt.seconds ? new Date(c.startedAt.seconds*1000).toISOString().split('T')[0] : new Date(c.startedAt).toISOString().split('T')[0]) : new Date().toISOString().split('T')[0]);
-        setGuruStatus(c.guruStatus || 'existing');
-        setNewGuruGender(c.guruGender || 'Female');
-        setNewGuruGroup(c.guruGroup || 'Group I');
+        const existingGurus = getCenterGurus(c);
+        setCenterGurus(existingGurus.length > 0 ? existingGurus : [createEmptyGuru()]);
         setEditingCenterId(c.id); window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -491,13 +578,7 @@ export default function Statistics() {
             if (centerToDelete) {
                 updatedSamithis = adjustCentreCount(updatedSamithis, centerToDelete.samithiName, centerToDelete, -1);
                 updatedSamithis = adjustStudentCount(updatedSamithis, centerToDelete.samithiName, centerToDelete, -1);
-                if (centerToDelete.guruStatus === 'new' && centerToDelete.guruGender && centerToDelete.guruGroup) {
-                    const sName = centerToDelete.samithiName;
-                    if (updatedSamithis[sName]?.gurus) {
-                        const cur = Number(updatedSamithis[sName].gurus[centerToDelete.guruGender]?.[centerToDelete.guruGroup] || 0);
-                        updatedSamithis[sName].gurus[centerToDelete.guruGender][centerToDelete.guruGroup] = Math.max(0, cur - 1).toString();
-                    }
-                }
+                updatedSamithis = adjustGuruCount(updatedSamithis, centerToDelete.samithiName, centerToDelete, -1);
             }
 
             const newCenters = individualCenters.filter(c => c.id !== id);
@@ -882,39 +963,87 @@ export default function Statistics() {
                                         className="w-full sm:w-64 bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 cursor-pointer" required />
                                 </div>
 
-                                {/* Guru Status Selection */}
-                                <div className="space-y-1">
-                                    <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Guru Status</label>
-                                    <select value={guruStatus} onChange={e=>setGuruStatus(e.target.value)}
-                                        className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 cursor-pointer">
-                                        <option value="existing">Existing Guru</option>
-                                        <option value="new">New Guru</option>
-                                    </select>
+                            </div>
+                            {/* Gurus Section — supports one or more gurus per centre */}
+                            <div className="bg-slate-50/50 p-6 rounded-2xl border border-slate-100/50 space-y-4">
+                                <div className="flex items-center justify-between flex-wrap gap-3">
+                                    <div>
+                                        <h4 className="text-sm font-semibold text-slate-700">Gurus</h4>
+                                        <p className="text-xs text-slate-400 font-medium">Add one or more gurus assigned to this centre.</p>
+                                    </div>
+                                    <button type="button" onClick={addGuruRow}
+                                        className="flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer">
+                                        <Plus className="w-3.5 h-3.5" /> Add Guru
+                                    </button>
                                 </div>
-
-                                {/* Guru Gender and Group (only shown if new guru) */}
-                                {guruStatus === 'new' && (
-                                    <>
-                                        <div className="space-y-1">
-                                            <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">New Guru Gender</label>
-                                            <select value={newGuruGender} onChange={e=>setNewGuruGender(e.target.value)}
-                                                className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 cursor-pointer">
-                                                <option value="Female">Female</option>
-                                                <option value="Male">Male</option>
-                                            </select>
+                                <div className="space-y-3">
+                                    {centerGurus.map((guru, idx) => (
+                                        <div key={idx} className="bg-white p-4 rounded-xl border border-slate-100 space-y-3">
+                                            <div className="flex items-center justify-between">
+                                                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                                                    Guru {centerGurus.length > 1 ? `#${idx + 1}` : ''}
+                                                </span>
+                                                {centerGurus.length > 1 && (
+                                                    <button type="button" onClick={() => removeGuruRow(idx)}
+                                                        className="flex items-center gap-1 text-xs font-semibold text-red-500 hover:text-red-600 hover:bg-red-50 px-2 py-1 rounded-lg transition-colors cursor-pointer">
+                                                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
+                                                <div className={`space-y-1 ${guru.status === 'new' ? 'sm:col-span-2 lg:col-span-5' : 'lg:col-span-8'}`}>
+                                                    <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Guru Name</label>
+                                                    <input type="text" value={guru.name} onChange={e => updateGuruRow(idx, 'name', e.target.value)}
+                                                        placeholder="e.g. Smt. Lakshmi"
+                                                        className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-blue-500" />
+                                                </div>
+                                                <div className={`space-y-1 ${guru.status === 'new' ? 'lg:col-span-4' : 'lg:col-span-4'}`}>
+                                                    <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Guru Status</label>
+                                                    <select value={guru.status} onChange={e => updateGuruRow(idx, 'status', e.target.value)}
+                                                        className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-blue-500 cursor-pointer">
+                                                        <option value="existing">Existing Guru</option>
+                                                        <option value="new">New Guru</option>
+                                                    </select>
+                                                </div>
+                                                {guru.status === 'new' && (
+                                                    <>
+                                                        <div className="space-y-1 lg:col-span-3">
+                                                            <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Gender</label>
+                                                            <select value={guru.gender} onChange={e => updateGuruRow(idx, 'gender', e.target.value)}
+                                                                className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-blue-500 cursor-pointer">
+                                                                <option value="Female">Female</option>
+                                                                <option value="Male">Male</option>
+                                                            </select>
+                                                        </div>
+                                                        <div className="space-y-1.5 sm:col-span-2 lg:col-span-12">
+                                                            <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">New Guru Group(s)</label>
+                                                            <div className="flex flex-wrap gap-2 pt-0.5">
+                                                                {GROUPS.map(grp => {
+                                                                    const selected = (guru.groups || []).includes(grp);
+                                                                    return (
+                                                                        <button key={grp} type="button" onClick={() => toggleGuruGroup(idx, grp)}
+                                                                            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                                                                                selected
+                                                                                    ? 'bg-blue-50 text-blue-700 border-blue-300'
+                                                                                    : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                                                                            }`}>
+                                                                            <input type="checkbox" checked={selected} readOnly
+                                                                                className="accent-blue-600 w-3.5 h-3.5 pointer-events-none" />
+                                                                            <span>{grp}</span>
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                            {(guru.groups || []).length === 0 && (
+                                                                <p className="text-xs text-amber-600 font-medium">Select at least one group.</p>
+                                                            )}
+                                                        </div>
+                                                    </>
+                                                )}
+                                            </div>
                                         </div>
-                                        <div className="space-y-1 md:col-span-2">
-                                            <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">New Guru Group Category</label>
-                                            <select value={newGuruGroup} onChange={e=>setNewGuruGroup(e.target.value)}
-                                                className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 cursor-pointer">
-                                                <option value="Group I">Group I</option>
-                                                <option value="Group II">Group II</option>
-                                                <option value="Group III">Group III</option>
-                                                <option value="Pre-Sevadal or IV">Pre-Sevadal or IV</option>
-                                            </select>
-                                        </div>
-                                    </>
-                                )}
+                                    ))}
+                                </div>
                             </div>
                             <div className="bg-slate-50/50 p-6 rounded-2xl border border-slate-100/50 space-y-4">
                                 <div>
@@ -980,6 +1109,7 @@ export default function Statistics() {
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 text-sm">
                                         {individualCenters.map((c)=>{
+                                            const centerGurusList = getCenterGurus(c);
                                             const ag=[];
                                             if((parseInt(c.group1_boys)||0)+(parseInt(c.group1_girls)||0)>0)ag.push('G-I');
                                             if((parseInt(c.group2_boys)||0)+(parseInt(c.group2_girls)||0)>0)ag.push('G-II');
@@ -993,10 +1123,25 @@ export default function Statistics() {
                                                     <td className="py-3.5 px-4 font-medium text-slate-700">{c.name||<span className="text-slate-400 italic text-xs">Unnamed</span>}</td>
                                                     <td className="py-3.5 px-4 text-slate-500 font-medium capitalize">{c.type}</td>
                                                     <td className="py-3.5 px-4">
-                                                        {c.guruStatus === 'new' ? (
-                                                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
-                                                                New ({c.guruGender}, {c.guruGroup})
-                                                            </span>
+                                                        {centerGurusList.length > 0 ? (
+                                                            <div className="flex flex-col gap-1.5">
+                                                                {centerGurusList.map((g, gi) => (
+                                                                    <div key={gi} className="flex items-center gap-1.5 flex-wrap">
+                                                                        {g.name && (
+                                                                            <span className="font-medium text-slate-700 text-xs">{g.name}</span>
+                                                                        )}
+                                                                        {g.status === 'new' ? (
+                                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
+                                                                                New ({g.gender}, {(g.groups || []).join(', ')})
+                                                                            </span>
+                                                                        ) : (
+                                                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-50 text-slate-500 border border-slate-100">
+                                                                                Existing{g.name ? '' : ' Guru'}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                ))}
+                                                            </div>
                                                         ) : (
                                                             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-50 text-slate-500 border border-slate-100">
                                                                 Existing Guru

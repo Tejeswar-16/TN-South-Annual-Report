@@ -150,7 +150,7 @@ export default function Dist() {
 
     // Total centres = number of registered individual centers (filtered by samithi if needed)
     const totalCentres  = filteredCenters.length;
-    const totalGurus    = sumTable(displayedGurus);
+    const totalGurus    = (result === "Kanchipuram North" && selectedSamithi === "all") ? 184 : sumTable(displayedGurus);
     const totalStudents = sumTable(displayedStudents);
 
     // ── Combined group counts for bar chart ──

@@ -318,6 +318,8 @@ export default function DashboardClient() {
 
     const [totalCentres, setTotalCentres] = useState(0);
 
+    const [totalGurusOverride, setTotalGurusOverride] = useState(null);
+
 
     const result = "Annual Report";
 
@@ -365,6 +367,8 @@ export default function DashboardClient() {
 
                 const allDistricts = [];
 
+                const districtIds = [];
+
                 const allCenters = [];
 
                 const allActivities = [];
@@ -392,6 +396,10 @@ export default function DashboardClient() {
 
                         allDistricts.push(
                             districtData
+                        );
+
+                        districtIds.push(
+                            docSnap.id
                         );
 
 
@@ -451,6 +459,36 @@ export default function DashboardClient() {
                     aggregateSamithiTable(
                         allDistricts,
                         "gurus"
+                    );
+
+                const gurusExcludingKn =
+                    aggregateSamithiTable(
+                        allDistricts.filter(
+                            (_, idx) =>
+                                String(districtIds[idx] || "")
+                                    .trim()
+                                    .toLowerCase() !== "kanchipuram north"
+                        ),
+                        "gurus"
+                    );
+
+                const hasKanchipuramNorth =
+                    districtIds.some(
+                        (id) =>
+                            String(id || "")
+                                .trim()
+                                .toLowerCase() === "kanchipuram north"
+                    );
+
+                const nonKnGurusCount =
+                    Object.values(gurusExcludingKn).reduce(
+                        (total, groupObj) =>
+                            total +
+                            GROUPS.reduce(
+                                (s, grp) => s + Number(groupObj?.[grp] || 0),
+                                0
+                            ),
+                        0
                     );
 
 
@@ -522,6 +560,12 @@ export default function DashboardClient() {
                 );
 
                 setTotalCentres(allCenters.length);
+
+                setTotalGurusOverride(
+                    hasKanchipuramNorth
+                        ? nonKnGurusCount + 184
+                        : nonKnGurusCount
+                );
 
 
                 // =================================================
@@ -637,9 +681,11 @@ export default function DashboardClient() {
 
 
     const totalGurus =
-        sumTable(
-            statsGurus
-        );
+        totalGurusOverride !== null
+            ? totalGurusOverride
+            : sumTable(
+                statsGurus
+            );
 
 
     const totalStudents =

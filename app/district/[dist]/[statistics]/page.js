@@ -214,6 +214,79 @@ function aggregateTable(samithisMap, tableKey) {
     return result;
 }
 
+function deriveUniqueGuruStats(individualCenters, samithisMap) {
+    const guruGroups = ["Group I", "Group II", "Group III", "Pre-Sevadal or IV"];
+    const uniqueNamedGurus = new Map();
+    let unnamedGuruCount = 0;
+    let guruRecordCount = 0;
+    const unnamedGuruGroupCounts = {
+        "Group I": 0,
+        "Group II": 0,
+        "Group III": 0,
+        "Pre-Sevadal or IV": 0,
+    };
+
+    individualCenters.forEach((center) => {
+        const centerGroups = activeGroups(center);
+        (Array.isArray(center.gurus) ? center.gurus : []).forEach((guru) => {
+            guruRecordCount += 1;
+            const name = String(guru?.name || "").trim().replace(/\s+/g, " ");
+            const explicitGroups = Array.isArray(guru?.groups)
+                ? guru.groups.filter(Boolean)
+                : [];
+            const groups = guru?.status === "new" && explicitGroups.length > 0
+                ? explicitGroups
+                : centerGroups;
+
+            if (name) {
+                const key = name.toLocaleLowerCase();
+                const existing = uniqueNamedGurus.get(key) || new Set();
+                groups.forEach((group) => existing.add(group));
+                uniqueNamedGurus.set(key, existing);
+            } else {
+                unnamedGuruCount += 1;
+                groups.forEach((group) => {
+                    if (guruGroups.includes(group)) unnamedGuruGroupCounts[group] += 1;
+                });
+            }
+        });
+    });
+
+    if (guruRecordCount === 0) {
+        Object.values(samithisMap).forEach((slice) => {
+            Object.values(slice?.gurus || {}).forEach((genderRow) => {
+                unnamedGuruCount += guruGroups.reduce(
+                    (sum, group) => sum + Number(genderRow?.[group] || 0),
+                    0
+                );
+            });
+        });
+    }
+
+    const table = {
+        Gurus: {
+            "Group I": 0,
+            "Group II": 0,
+            "Group III": 0,
+            "Pre-Sevadal or IV": 0,
+        },
+    };
+
+    uniqueNamedGurus.forEach((groups) => {
+        groups.forEach((group) => {
+            if (guruGroups.includes(group)) table.Gurus[group] += 1;
+        });
+    });
+    guruGroups.forEach((group) => {
+        table.Gurus[group] += unnamedGuruGroupCounts[group];
+    });
+
+    return {
+        rows: Object.entries(table),
+        total: uniqueNamedGurus.size + unnamedGuruCount,
+    };
+}
+
 // Derive centre breakdown table from individualCenters array (reuses centreRowKey and activeGroups above)
 function buildCentreTableFromList(centers) {
     const table = {
@@ -407,7 +480,8 @@ export default function Statistics() {
 
     // Centres: derived from individualCenters (single source of truth)
     const districtCentres  = Object.entries(buildCentreTableFromList(individualCenters));
-    const districtGurus    = Object.entries(aggregateTable(samithisMap, 'gurus'));
+    const uniqueDistrictGuruStats = deriveUniqueGuruStats(individualCenters, samithisMap);
+    const districtGurus    = uniqueDistrictGuruStats.rows;
     const districtStudents = Object.entries(aggregateTable(samithisMap, 'students'));
 
     function clearActivityForm() { setActivityForm(emptyActivity); setEditingIndex(-1); setSelectedFiles([]); }
@@ -639,7 +713,7 @@ export default function Statistics() {
                                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                                     {[
                                         { label:"Total Centres",  Icon:Building2,    value: individualCenters.length,                              color:"blue" },
-                                        { label:"Total Gurus",    Icon:Users,         value: result === "Kanchipuram North" ? 184 : GROUPS.reduce((s,g)=>s+getTotal(districtGurus,g),0),    color:"teal" },
+                                        { label:"Total Gurus",    Icon:Users,         value: result === "Kanchipuram North" ? 184 : uniqueDistrictGuruStats.total,    color:"teal" },
                                         { label:"Total Students", Icon:GraduationCap, value:GROUPS.reduce((s,g)=>s+getTotal(districtStudents,g),0), color:"amber" },
                                         { label:"Samithis",       Icon:BarChart3,     value: Array.from(new Set([...Object.keys(samithisMap), ...individualCenters.map(c=>c.samithiName).filter(Boolean)])).length, color:"indigo" },
                                     ].map(({ label, Icon, value, color }) => (

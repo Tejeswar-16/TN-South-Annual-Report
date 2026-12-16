@@ -213,6 +213,84 @@ function aggregateSamithiTable(allDistricts, tableName) {
 }
 
 
+function deriveUniqueGuruStats(allDistricts) {
+    const uniqueNamedGurus = new Map();
+    let unnamedNewGuruCount = 0;
+
+    allDistricts.forEach((districtData) => {
+        const centers = Array.isArray(districtData.individualCenters)
+            ? districtData.individualCenters
+            : [];
+
+        const guruRecords = [];
+
+        centers.forEach((center) => {
+            const activeGroups = [];
+            if (Number(center.group1_boys || 0) + Number(center.group1_girls || 0) > 0) activeGroups.push("Group I");
+            if (Number(center.group2_boys || 0) + Number(center.group2_girls || 0) > 0) activeGroups.push("Group II");
+            if (Number(center.group3_boys || 0) + Number(center.group3_girls || 0) > 0) activeGroups.push("Group III");
+            if (Number(center.group4_boys || 0) + Number(center.group4_girls || 0) > 0) activeGroups.push("Pre-Sevadal or IV");
+
+            (Array.isArray(center.gurus) ? center.gurus : []).forEach((guru) => {
+                guruRecords.push(guru);
+
+                const name = String(guru?.name || "").trim();
+                const explicitGroups = Array.isArray(guru?.groups)
+                    ? guru.groups.filter(Boolean)
+                    : [];
+                const groups = guru?.status === "new" && explicitGroups.length > 0
+                    ? explicitGroups
+                    : activeGroups;
+
+                if (name) {
+                    const key = name.toLocaleLowerCase();
+                    const existing = uniqueNamedGurus.get(key) || new Set();
+                    groups.forEach((group) => existing.add(group));
+                    uniqueNamedGurus.set(key, existing);
+                } else if (guru?.status === "new") {
+                    unnamedNewGuruCount += 1;
+                }
+            });
+        });
+
+        // Legacy districts without guru records use the stored samithi guru totals.
+        if (guruRecords.length === 0) {
+            Object.values(districtData.samithis || {}).forEach((samithi) => {
+                Object.values(samithi?.gurus || {}).forEach((genderRow) => {
+                    const count = GROUPS.reduce(
+                        (sum, group) => sum + Number(genderRow?.[group] || 0),
+                        0
+                    );
+                    unnamedNewGuruCount += count;
+                });
+            });
+        }
+    });
+
+    const table = {
+        Gurus: {
+            "Group I": 0,
+            "Group II": 0,
+            "Group III": 0,
+            "Pre-Sevadal or IV": 0,
+        },
+    };
+
+    uniqueNamedGurus.forEach((groups) => {
+        groups.forEach((group) => {
+            if (GROUPS.includes(group)) {
+                table.Gurus[group] += 1;
+            }
+        });
+    });
+
+    return {
+        table,
+        total: uniqueNamedGurus.size + unnamedNewGuruCount,
+    };
+}
+
+
 // ============================================================
 // AGGREGATE VALUE ADDITIONS
 // ============================================================
@@ -461,15 +539,17 @@ export default function DashboardClient() {
                         "gurus"
                     );
 
-                const gurusExcludingKn =
-                    aggregateSamithiTable(
+                const uniqueGuruStats =
+                    deriveUniqueGuruStats(allDistricts);
+
+                const uniqueGuruStatsExcludingKn =
+                    deriveUniqueGuruStats(
                         allDistricts.filter(
                             (_, idx) =>
                                 String(districtIds[idx] || "")
                                     .trim()
                                     .toLowerCase() !== "kanchipuram north"
-                        ),
-                        "gurus"
+                        )
                     );
 
                 const hasKanchipuramNorth =
@@ -478,17 +558,6 @@ export default function DashboardClient() {
                             String(id || "")
                                 .trim()
                                 .toLowerCase() === "kanchipuram north"
-                    );
-
-                const nonKnGurusCount =
-                    Object.values(gurusExcludingKn).reduce(
-                        (total, groupObj) =>
-                            total +
-                            GROUPS.reduce(
-                                (s, grp) => s + Number(groupObj?.[grp] || 0),
-                                0
-                            ),
-                        0
                     );
 
 
@@ -535,9 +604,7 @@ export default function DashboardClient() {
 
 
                 setStatsGurus(
-                    Object.entries(
-                        gurus
-                    )
+                    Object.entries(uniqueGuruStats.table)
                 );
 
 
@@ -563,8 +630,8 @@ export default function DashboardClient() {
 
                 setTotalGurusOverride(
                     hasKanchipuramNorth
-                        ? nonKnGurusCount + 184
-                        : nonKnGurusCount
+                        ? uniqueGuruStatsExcludingKn.total + 184
+                        : uniqueGuruStats.total
                 );
 
 

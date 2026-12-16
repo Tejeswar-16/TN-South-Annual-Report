@@ -32,6 +32,72 @@ function aggregateTable(samithisMap, tableKey) {
     return result;
 }
 
+function deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi) {
+    const GROUPS = ["Group I", "Group II", "Group III", "Pre-Sevadal or IV"];
+    const uniqueNamedGurus = new Map();
+    let unnamedNewGuruCount = 0;
+    let guruRecordCount = 0;
+
+    individualCenters.forEach((center) => {
+        if (selectedSamithi !== "all" && center.samithiName !== selectedSamithi) return;
+
+        const activeGroups = [];
+        if ((parseInt(center.group1_boys) || 0) + (parseInt(center.group1_girls) || 0) > 0) activeGroups.push("Group I");
+        if ((parseInt(center.group2_boys) || 0) + (parseInt(center.group2_girls) || 0) > 0) activeGroups.push("Group II");
+        if ((parseInt(center.group3_boys) || 0) + (parseInt(center.group3_girls) || 0) > 0) activeGroups.push("Group III");
+        if ((parseInt(center.group4_boys) || 0) + (parseInt(center.group4_girls) || 0) > 0) activeGroups.push("Pre-Sevadal or IV");
+
+        (Array.isArray(center.gurus) ? center.gurus : []).forEach((guru) => {
+            guruRecordCount += 1;
+            const name = String(guru?.name || "").trim();
+            const explicitGroups = Array.isArray(guru?.groups) ? guru.groups.filter(Boolean) : [];
+            const groups = guru?.status === "new" && explicitGroups.length > 0
+                ? explicitGroups
+                : activeGroups;
+
+            if (name) {
+                const key = name.toLocaleLowerCase();
+                const existing = uniqueNamedGurus.get(key) || new Set();
+                groups.forEach((group) => existing.add(group));
+                uniqueNamedGurus.set(key, existing);
+            } else if (guru?.status === "new") {
+                unnamedNewGuruCount += 1;
+            }
+        });
+    });
+
+    if (guruRecordCount === 0) {
+        Object.entries(samithisMap).forEach(([samithiName, slice]) => {
+            if (selectedSamithi !== "all" && samithiName !== selectedSamithi) return;
+            Object.values(slice?.gurus || {}).forEach((genderRow) => {
+                unnamedNewGuruCount += GROUPS.reduce(
+                    (sum, group) => sum + Number(genderRow?.[group] || 0),
+                    0
+                );
+            });
+        });
+    }
+
+    const table = {
+        Gurus: {
+            "Group I": 0,
+            "Group II": 0,
+            "Group III": 0,
+            "Pre-Sevadal or IV": 0,
+        },
+    };
+    uniqueNamedGurus.forEach((groups) => {
+        groups.forEach((group) => {
+            if (GROUPS.includes(group)) table.Gurus[group] += 1;
+        });
+    });
+
+    return {
+        table,
+        total: uniqueNamedGurus.size + unnamedNewGuruCount,
+    };
+}
+
 // ── Helpers: derive centre table from individualCenters ──
 function centreRowKey(type) {
     if (type === 'school')         return 'School Balvikas';
@@ -132,9 +198,8 @@ export default function Dist() {
     const centreTableFromList = buildCentreTableFromList(filteredCenters);
     const displayedCentres = Object.entries(centreTableFromList);
 
-    const displayedGurus = selectedSamithi === "all"
-        ? Object.entries(aggregateTable(samithisMap, 'gurus'))
-        : Object.entries((samithisMap[selectedSamithi] || {}).gurus || {});
+    const uniqueGuruStats = deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi);
+    const displayedGurus = Object.entries(uniqueGuruStats.table);
 
     const displayedStudents = selectedSamithi === "all"
         ? Object.entries(aggregateTable(samithisMap, 'students'))
@@ -150,7 +215,7 @@ export default function Dist() {
 
     // Total centres = number of registered individual centers (filtered by samithi if needed)
     const totalCentres  = filteredCenters.length;
-    const totalGurus    = (result === "Kanchipuram North" && selectedSamithi === "all") ? 184 : sumTable(displayedGurus);
+    const totalGurus    = (result === "Kanchipuram North" && selectedSamithi === "all") ? 184 : uniqueGuruStats.total;
     const totalStudents = sumTable(displayedStudents);
 
     // ── Combined group counts for bar chart ──

@@ -222,7 +222,7 @@ function deriveUniqueGuruStats(allDistricts) {
             ? districtData.individualCenters
             : [];
 
-        const guruRecords = [];
+        const newGuruRecords = [];
 
         centers.forEach((center) => {
             const activeGroups = [];
@@ -232,29 +232,28 @@ function deriveUniqueGuruStats(allDistricts) {
             if (Number(center.group4_boys || 0) + Number(center.group4_girls || 0) > 0) activeGroups.push("Pre-Sevadal or IV");
 
             (Array.isArray(center.gurus) ? center.gurus : []).forEach((guru) => {
-                guruRecords.push(guru);
+                if (guru?.status !== "new") return;
+                newGuruRecords.push(guru);
 
                 const name = String(guru?.name || "").trim();
                 const explicitGroups = Array.isArray(guru?.groups)
                     ? guru.groups.filter(Boolean)
                     : [];
-                const groups = guru?.status === "new" && explicitGroups.length > 0
-                    ? explicitGroups
-                    : activeGroups;
+                const groups = explicitGroups.length > 0 ? explicitGroups : activeGroups;
 
                 if (name) {
                     const key = name.toLocaleLowerCase();
                     const existing = uniqueNamedGurus.get(key) || new Set();
                     groups.forEach((group) => existing.add(group));
                     uniqueNamedGurus.set(key, existing);
-                } else if (guru?.status === "new") {
+                } else {
                     unnamedNewGuruCount += 1;
                 }
             });
         });
 
         // Legacy districts without guru records use the stored samithi guru totals.
-        if (guruRecords.length === 0) {
+        if (newGuruRecords.length === 0) {
             Object.values(districtData.samithis || {}).forEach((samithi) => {
                 Object.values(samithi?.gurus || {}).forEach((genderRow) => {
                     const count = GROUPS.reduce(

@@ -36,7 +36,7 @@ function deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi) 
     const GROUPS = ["Group I", "Group II", "Group III", "Pre-Sevadal or IV"];
     const uniqueNamedGurus = new Map();
     let unnamedNewGuruCount = 0;
-    let guruRecordCount = 0;
+    let newGuruRecordCount = 0;
 
     individualCenters.forEach((center) => {
         if (selectedSamithi !== "all" && center.samithiName !== selectedSamithi) return;
@@ -48,25 +48,24 @@ function deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi) 
         if ((parseInt(center.group4_boys) || 0) + (parseInt(center.group4_girls) || 0) > 0) activeGroups.push("Pre-Sevadal or IV");
 
         (Array.isArray(center.gurus) ? center.gurus : []).forEach((guru) => {
-            guruRecordCount += 1;
+            if (guru?.status !== "new") return;
+            newGuruRecordCount += 1;
             const name = String(guru?.name || "").trim();
             const explicitGroups = Array.isArray(guru?.groups) ? guru.groups.filter(Boolean) : [];
-            const groups = guru?.status === "new" && explicitGroups.length > 0
-                ? explicitGroups
-                : activeGroups;
+            const groups = explicitGroups.length > 0 ? explicitGroups : activeGroups;
 
             if (name) {
                 const key = name.toLocaleLowerCase();
                 const existing = uniqueNamedGurus.get(key) || new Set();
                 groups.forEach((group) => existing.add(group));
                 uniqueNamedGurus.set(key, existing);
-            } else if (guru?.status === "new") {
+            } else {
                 unnamedNewGuruCount += 1;
             }
         });
     });
 
-    if (guruRecordCount === 0) {
+    if (newGuruRecordCount === 0) {
         Object.entries(samithisMap).forEach(([samithiName, slice]) => {
             if (selectedSamithi !== "all" && samithiName !== selectedSamithi) return;
             Object.values(slice?.gurus || {}).forEach((genderRow) => {

@@ -218,7 +218,7 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
     const guruGroups = ["Group I", "Group II", "Group III", "Pre-Sevadal or IV"];
     const uniqueNamedGurus = new Map();
     let unnamedGuruCount = 0;
-    let guruRecordCount = 0;
+    let newGuruRecordCount = 0;
     const unnamedGuruGroupCounts = {
         "Group I": 0,
         "Group II": 0,
@@ -229,14 +229,13 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
     individualCenters.forEach((center) => {
         const centerGroups = activeGroups(center);
         (Array.isArray(center.gurus) ? center.gurus : []).forEach((guru) => {
-            guruRecordCount += 1;
+            if (guru?.status !== "new") return;
+            newGuruRecordCount += 1;
             const name = String(guru?.name || "").trim().replace(/\s+/g, " ");
             const explicitGroups = Array.isArray(guru?.groups)
                 ? guru.groups.filter(Boolean)
                 : [];
-            const groups = guru?.status === "new" && explicitGroups.length > 0
-                ? explicitGroups
-                : centerGroups;
+            const groups = explicitGroups.length > 0 ? explicitGroups : centerGroups;
 
             if (name) {
                 const key = name.toLocaleLowerCase();
@@ -252,7 +251,7 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
         });
     });
 
-    if (guruRecordCount === 0) {
+    if (newGuruRecordCount === 0) {
         Object.values(samithisMap).forEach((slice) => {
             Object.values(slice?.gurus || {}).forEach((genderRow) => {
                 unnamedGuruCount += guruGroups.reduce(

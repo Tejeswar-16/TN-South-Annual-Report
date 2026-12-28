@@ -216,6 +216,9 @@ function aggregateSamithiTable(allDistricts, tableName) {
 function deriveUniqueGuruStats(allDistricts) {
     const uniqueNamedGurus = new Map();
     let unnamedNewGuruCount = 0;
+    const unnamedGuruGroupCounts = Object.fromEntries(
+        GROUPS.map((group) => [group, 0])
+    );
 
     allDistricts.forEach((districtData) => {
         const centers = Array.isArray(districtData.individualCenters)
@@ -239,15 +242,26 @@ function deriveUniqueGuruStats(allDistricts) {
                 const explicitGroups = Array.isArray(guru?.groups)
                     ? guru.groups.filter(Boolean)
                     : [];
+                const quantityValue = Number(guru?.quantity);
+                const quantity = Number.isInteger(quantityValue) && quantityValue > 0
+                    ? quantityValue
+                    : 1;
                 const groups = explicitGroups.length > 0 ? explicitGroups : activeGroups;
 
                 if (name) {
                     const key = name.toLocaleLowerCase();
-                    const existing = uniqueNamedGurus.get(key) || new Set();
-                    groups.forEach((group) => existing.add(group));
+                    const existing = uniqueNamedGurus.get(key) || {
+                        quantity,
+                        groups: new Set(),
+                    };
+                    existing.quantity = Math.max(existing.quantity, quantity);
+                    groups.forEach((group) => existing.groups.add(group));
                     uniqueNamedGurus.set(key, existing);
                 } else {
-                    unnamedNewGuruCount += 1;
+                    unnamedNewGuruCount += quantity;
+                    groups.forEach((group) => {
+                        if (GROUPS.includes(group)) unnamedGuruGroupCounts[group] += quantity;
+                    });
                 }
             });
         });
@@ -256,11 +270,11 @@ function deriveUniqueGuruStats(allDistricts) {
         if (newGuruRecords.length === 0) {
             Object.values(districtData.samithis || {}).forEach((samithi) => {
                 Object.values(samithi?.gurus || {}).forEach((genderRow) => {
-                    const count = GROUPS.reduce(
-                        (sum, group) => sum + Number(genderRow?.[group] || 0),
-                        0
-                    );
-                    unnamedNewGuruCount += count;
+                    GROUPS.forEach((group) => {
+                        const count = Number(genderRow?.[group] || 0);
+                        unnamedNewGuruCount += count;
+                        unnamedGuruGroupCounts[group] += count;
+                    });
                 });
             });
         }
@@ -275,17 +289,23 @@ function deriveUniqueGuruStats(allDistricts) {
         },
     };
 
-    uniqueNamedGurus.forEach((groups) => {
+    uniqueNamedGurus.forEach(({ quantity, groups }) => {
         groups.forEach((group) => {
             if (GROUPS.includes(group)) {
-                table.Gurus[group] += 1;
+                table.Gurus[group] += quantity;
             }
         });
+    });
+    GROUPS.forEach((group) => {
+        table.Gurus[group] += unnamedGuruGroupCounts[group];
     });
 
     return {
         table,
-        total: uniqueNamedGurus.size + unnamedNewGuruCount,
+        total: Array.from(uniqueNamedGurus.values()).reduce(
+            (total, guru) => total + guru.quantity,
+            unnamedNewGuruCount
+        ),
     };
 }
 

@@ -37,6 +37,9 @@ function deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi) 
     const uniqueNamedGurus = new Map();
     let unnamedNewGuruCount = 0;
     let newGuruRecordCount = 0;
+    const unnamedGuruGroupCounts = Object.fromEntries(
+        GROUPS.map((group) => [group, 0])
+    );
 
     individualCenters.forEach((center) => {
         if (selectedSamithi !== "all" && center.samithiName !== selectedSamithi) return;
@@ -51,16 +54,27 @@ function deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi) 
             if (guru?.status !== "new") return;
             newGuruRecordCount += 1;
             const name = String(guru?.name || "").trim();
+            const quantityValue = Number(guru?.quantity);
+            const quantity = Number.isInteger(quantityValue) && quantityValue > 0
+                ? quantityValue
+                : 1;
             const explicitGroups = Array.isArray(guru?.groups) ? guru.groups.filter(Boolean) : [];
             const groups = explicitGroups.length > 0 ? explicitGroups : activeGroups;
 
             if (name) {
                 const key = name.toLocaleLowerCase();
-                const existing = uniqueNamedGurus.get(key) || new Set();
-                groups.forEach((group) => existing.add(group));
+                const existing = uniqueNamedGurus.get(key) || {
+                    quantity,
+                    groups: new Set(),
+                };
+                existing.quantity = Math.max(existing.quantity, quantity);
+                groups.forEach((group) => existing.groups.add(group));
                 uniqueNamedGurus.set(key, existing);
             } else {
-                unnamedNewGuruCount += 1;
+                unnamedNewGuruCount += quantity;
+                groups.forEach((group) => {
+                    if (GROUPS.includes(group)) unnamedGuruGroupCounts[group] += quantity;
+                });
             }
         });
     });
@@ -69,10 +83,11 @@ function deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi) 
         Object.entries(samithisMap).forEach(([samithiName, slice]) => {
             if (selectedSamithi !== "all" && samithiName !== selectedSamithi) return;
             Object.values(slice?.gurus || {}).forEach((genderRow) => {
-                unnamedNewGuruCount += GROUPS.reduce(
-                    (sum, group) => sum + Number(genderRow?.[group] || 0),
-                    0
-                );
+                GROUPS.forEach((group) => {
+                    const count = Number(genderRow?.[group] || 0);
+                    unnamedNewGuruCount += count;
+                    unnamedGuruGroupCounts[group] += count;
+                });
             });
         });
     }
@@ -85,15 +100,21 @@ function deriveUniqueGuruStats(individualCenters, samithisMap, selectedSamithi) 
             "Pre-Sevadal or IV": 0,
         },
     };
-    uniqueNamedGurus.forEach((groups) => {
+    uniqueNamedGurus.forEach(({ quantity, groups }) => {
         groups.forEach((group) => {
-            if (GROUPS.includes(group)) table.Gurus[group] += 1;
+            if (GROUPS.includes(group)) table.Gurus[group] += quantity;
         });
+    });
+    GROUPS.forEach((group) => {
+        table.Gurus[group] += unnamedGuruGroupCounts[group];
     });
 
     return {
         table,
-        total: uniqueNamedGurus.size + unnamedNewGuruCount,
+        total: Array.from(uniqueNamedGurus.values()).reduce(
+            (total, guru) => total + guru.quantity,
+            unnamedNewGuruCount
+        ),
     };
 }
 

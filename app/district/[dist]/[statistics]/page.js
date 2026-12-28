@@ -83,7 +83,13 @@ function createEmptyGuru() {
         status: 'existing',
         gender: 'Female',
         groups: ['Group I'],
+        quantity: '1',
     };
+}
+
+function normalizeGuruQuantity(guru) {
+    const quantity = Number(guru?.quantity);
+    return Number.isInteger(quantity) && quantity > 0 ? quantity : 1;
 }
 
 function normalizeGuruGroups(guru) {
@@ -103,6 +109,7 @@ function getCenterGurus(center) {
             status: g?.status === 'new' ? 'new' : 'existing',
             gender: g?.gender || 'Female',
             groups: normalizeGuruGroups(g),
+            quantity: normalizeGuruQuantity(g),
         }));
     }
     if (center?.guruStatus || center?.guruName) {
@@ -111,6 +118,7 @@ function getCenterGurus(center) {
             status: center.guruStatus === 'new' ? 'new' : 'existing',
             gender: center.guruGender || 'Female',
             groups: normalizeGuruGroups({ groups: center.guruGroups, group: center.guruGroup }),
+            quantity: 1,
         }];
     }
     return [];
@@ -126,9 +134,10 @@ function adjustGuruCount(samithis, samithi, centerData, delta) {
             if (!updated[samithi].gurus[guru.gender]) {
                 updated[samithi].gurus[guru.gender] = { 'Group I': '0', 'Group II': '0', 'Group III': '0', 'Pre-Sevadal or IV': '0' };
             }
+            const quantity = normalizeGuruQuantity(guru);
             guru.groups.forEach(grp => {
                 const cur = Number(updated[samithi].gurus[guru.gender][grp] || 0);
-                updated[samithi].gurus[guru.gender][grp] = Math.max(0, cur + delta).toString();
+                updated[samithi].gurus[guru.gender][grp] = Math.max(0, cur + delta * quantity).toString();
             });
         }
     });
@@ -232,6 +241,7 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
             if (guru?.status !== "new") return;
             newGuruRecordCount += 1;
             const name = String(guru?.name || "").trim().replace(/\s+/g, " ");
+            const quantity = normalizeGuruQuantity(guru);
             const explicitGroups = Array.isArray(guru?.groups)
                 ? guru.groups.filter(Boolean)
                 : [];
@@ -239,13 +249,14 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
 
             if (name) {
                 const key = name.toLocaleLowerCase();
-                const existing = uniqueNamedGurus.get(key) || new Set();
-                groups.forEach((group) => existing.add(group));
+                const existing = uniqueNamedGurus.get(key) || { quantity, groups: new Set() };
+                existing.quantity = Math.max(existing.quantity, quantity);
+                groups.forEach((group) => existing.groups.add(group));
                 uniqueNamedGurus.set(key, existing);
             } else {
-                unnamedGuruCount += 1;
+                unnamedGuruCount += quantity;
                 groups.forEach((group) => {
-                    if (guruGroups.includes(group)) unnamedGuruGroupCounts[group] += 1;
+                    if (guruGroups.includes(group)) unnamedGuruGroupCounts[group] += quantity;
                 });
             }
         });
@@ -254,10 +265,11 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
     if (newGuruRecordCount === 0) {
         Object.values(samithisMap).forEach((slice) => {
             Object.values(slice?.gurus || {}).forEach((genderRow) => {
-                unnamedGuruCount += guruGroups.reduce(
-                    (sum, group) => sum + Number(genderRow?.[group] || 0),
-                    0
-                );
+                guruGroups.forEach((group) => {
+                    const count = Number(genderRow?.[group] || 0);
+                    unnamedGuruCount += count;
+                    unnamedGuruGroupCounts[group] += count;
+                });
             });
         });
     }
@@ -271,9 +283,9 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
         },
     };
 
-    uniqueNamedGurus.forEach((groups) => {
+    uniqueNamedGurus.forEach(({ quantity, groups }) => {
         groups.forEach((group) => {
-            if (guruGroups.includes(group)) table.Gurus[group] += 1;
+            if (guruGroups.includes(group)) table.Gurus[group] += quantity;
         });
     });
     guruGroups.forEach((group) => {
@@ -282,7 +294,10 @@ function deriveUniqueGuruStats(individualCenters, samithisMap) {
 
     return {
         rows: Object.entries(table),
-        total: uniqueNamedGurus.size + unnamedGuruCount,
+        total: Array.from(uniqueNamedGurus.values()).reduce(
+            (total, guru) => total + guru.quantity,
+            unnamedGuruCount
+        ),
     };
 }
 
@@ -558,6 +573,10 @@ export default function Statistics() {
             alert("Please select at least one group for each New Guru.");
             return;
         }
+        if (centerGurus.some(g => g.status === 'new' && (!Number.isInteger(Number(g.quantity)) || Number(g.quantity) < 1))) {
+            alert("Enter a whole-number quantity of at least 1 for each New Guru.");
+            return;
+        }
         setLoading(true);
         try {
             const cleanedGurus = centerGurus
@@ -569,6 +588,7 @@ export default function Statistics() {
                         status: isNew ? 'new' : 'existing',
                         gender: isNew ? (g.gender || 'Female') : null,
                         groups: isNew ? selectedGroups : [],
+                        quantity: isNew ? Number(g.quantity) : 1,
                     };
                 })
                 .filter((g, _, arr) => g.name !== '' || g.status === 'new' || arr.length === 1);
@@ -1065,12 +1085,12 @@ export default function Statistics() {
                                             </div>
                                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
                                                 <div className={`space-y-1 ${guru.status === 'new' ? 'sm:col-span-2 lg:col-span-5' : 'lg:col-span-8'}`}>
-                                                    <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Guru Name</label>
+                                                    <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Guru Name (Optional)</label>
                                                     <input type="text" value={guru.name} onChange={e => updateGuruRow(idx, 'name', e.target.value)}
-                                                        placeholder="e.g. Smt. Lakshmi"
+                                                        placeholder="Leave blank for a bulk count"
                                                         className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-blue-500" />
                                                 </div>
-                                                <div className={`space-y-1 ${guru.status === 'new' ? 'lg:col-span-4' : 'lg:col-span-4'}`}>
+                                                <div className={`space-y-1 ${guru.status === 'new' ? 'lg:col-span-2' : 'lg:col-span-4'}`}>
                                                     <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Guru Status</label>
                                                     <select value={guru.status} onChange={e => updateGuruRow(idx, 'status', e.target.value)}
                                                         className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-blue-500 cursor-pointer">
@@ -1080,7 +1100,7 @@ export default function Statistics() {
                                                 </div>
                                                 {guru.status === 'new' && (
                                                     <>
-                                                        <div className="space-y-1 lg:col-span-3">
+                                                        <div className="space-y-1 lg:col-span-2">
                                                             <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Gender</label>
                                                             <select value={guru.gender} onChange={e => updateGuruRow(idx, 'gender', e.target.value)}
                                                                 className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-blue-500 cursor-pointer">
@@ -1088,8 +1108,15 @@ export default function Statistics() {
                                                                 <option value="Male">Male</option>
                                                             </select>
                                                         </div>
+                                                        <div className="space-y-1 lg:col-span-3">
+                                                            <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Number of Gurus</label>
+                                                            <input type="number" min="1" step="1" value={guru.quantity ?? 1}
+                                                                onChange={e => updateGuruRow(idx, 'quantity', e.target.value)}
+                                                                className="w-full bg-slate-50 border border-slate-100 text-slate-700 text-sm rounded-xl px-4 py-2.5 focus:outline-none focus:border-blue-500" />
+                                                        </div>
                                                         <div className="space-y-1.5 sm:col-span-2 lg:col-span-12">
                                                             <label className="text-xs font-semibold text-slate-400 uppercase tracking-wider">New Guru Group(s)</label>
+                                                            <p className="text-xs text-slate-400">For a bulk count, enter the quantity once and select all applicable groups.</p>
                                                             <div className="flex flex-wrap gap-2 pt-0.5">
                                                                 {GROUPS.map(grp => {
                                                                     const selected = (guru.groups || []).includes(grp);
@@ -1205,7 +1232,7 @@ export default function Statistics() {
                                                                         )}
                                                                         {g.status === 'new' ? (
                                                                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">
-                                                                                New ({g.gender}, {(g.groups || []).join(', ')})
+                                                                                New ({g.gender}, {(g.groups || []).join(', ')}){g.quantity > 1 ? ` × ${g.quantity}` : ''}
                                                                             </span>
                                                                         ) : (
                                                                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-50 text-slate-500 border border-slate-100">
